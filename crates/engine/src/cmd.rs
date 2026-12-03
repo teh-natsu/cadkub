@@ -23,6 +23,7 @@ pub(crate) mod hatch;
 mod image;
 pub(crate) mod inquiry;
 pub mod interface;
+mod kmz;
 mod layer;
 mod layout;
 mod lisp;
@@ -212,6 +213,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(layer::specs());
         v.extend(layout::specs());
         v.extend(exchange::specs());
+        v.extend(kmz::specs());
         v.extend(image::specs());
         v.extend(props::specs());
         v.extend(inquiry::specs());

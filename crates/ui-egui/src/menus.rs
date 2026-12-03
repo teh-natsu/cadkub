@@ -537,6 +537,9 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         {
             return Some(crate::exchange::route(app, id));
         }
+        "exportkmz" | "kmz" if params.is_null() && app.session.state().is_ok() => {
+            return Some(crate::kmz::open(app));
+        }
         "ui.hidepalettes" => {
             app.ui.show_palettes = false;
             app.ui.show_toolsets = false;

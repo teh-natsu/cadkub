@@ -81,7 +81,7 @@ fn extension(path: &str) -> String {
 }
 
 /// Write `bytes` to `path` through a temporary file, so a failed write keeps the old file.
-fn write_file(cmd: &str, path: &str, bytes: &[u8]) -> Result<()> {
+pub(super) fn write_file(cmd: &str, path: &str, bytes: &[u8]) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         // Exclusively create a fresh temporary file and rename it into place so a planted
@@ -104,6 +104,7 @@ pub(super) fn deliver_file(cmd: &str, path: &str, bytes: &[u8], hook: Option<sup
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "pdf" => "application/pdf",
+        "kmz" => "application/vnd.google-earth.kmz",
         _ => "application/octet-stream",
     };
     let deliver = hook.ok_or_else(|| bad(cmd, "files can't be written in this build; omit `path` to get the file as base64 `data`"))?;
@@ -234,7 +235,7 @@ fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Convert millimetres to the current drawing's `$INSUNITS`.
-fn units_per_mm(d: &Drawing) -> f64 {
+pub(super) fn units_per_mm(d: &Drawing) -> f64 {
     match d.header.i64("INSUNITS", 4) {
         1 => 1.0 / 25.4,
         2 => 1.0 / 304.8,

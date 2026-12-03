@@ -60,6 +60,7 @@ pub mod grip_dyn;
 pub mod i18n;
 pub mod icons;
 pub mod keys;
+pub mod kmz;
 pub mod layers;
 pub mod managers;
 pub mod menus;
