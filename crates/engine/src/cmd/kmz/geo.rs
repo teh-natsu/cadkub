@@ -95,13 +95,25 @@ impl Zone {
         let n = (((lon + 180.0) / 6.0).floor() as i64).rem_euclid(60) + 1;
         Zone { number: n as u8, south: lat < 0.0 }
     }
+}
 
-    fn central_meridian(self) -> f64 {
-        (f64::from(self.number) * 6.0 - 183.0).to_radians()
-    }
+/// A Transverse Mercator grid: UTM zones and the project grids (such as Thai highway grids) that
+/// move the central meridian and scale the grid to the site's ground level.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grid {
+    /// Central meridian and latitude of origin, degrees.
+    pub lon0: f64,
+    pub lat0: f64,
+    /// Scale factor on the central meridian.
+    pub k0: f64,
+    /// False easting and northing, metres.
+    pub fe: f64,
+    pub fn_: f64,
+}
 
-    fn false_northing(self) -> f64 {
-        if self.south { FALSE_NORTHING_SOUTH } else { 0.0 }
+impl From<Zone> for Grid {
+    fn from(z: Zone) -> Grid {
+        Grid { lon0: f64::from(z.number) * 6.0 - 183.0, lat0: 0.0, k0: K0, fe: FALSE_EASTING, fn_: if z.south { FALSE_NORTHING_SOUTH } else { 0.0 } }
     }
 }
 
@@ -114,8 +126,9 @@ fn meridian_arc(e: Ellipsoid, phi: f64) -> f64 {
         - (35.0 * e6 / 3072.0) * (6.0 * phi).sin())
 }
 
-/// Latitude/longitude (degrees) → UTM easting and northing (metres) in `zone`.
-pub fn to_utm(e: Ellipsoid, zone: Zone, lat: f64, lon: f64) -> Vec2 {
+/// Latitude/longitude (degrees) → easting and northing (metres) on a UTM zone or other grid.
+pub fn to_utm(e: Ellipsoid, grid: impl Into<Grid>, lat: f64, lon: f64) -> Vec2 {
+    let g: Grid = grid.into();
     let e2 = e.e2();
     let ep2 = e2 / (1.0 - e2);
     let phi = lat.to_radians();
@@ -123,26 +136,27 @@ pub fn to_utm(e: Ellipsoid, zone: Zone, lat: f64, lon: f64) -> Vec2 {
     let n = e.a / (1.0 - e2 * s * s).sqrt();
     let t = (s / c).powi(2);
     let cc = ep2 * c * c;
-    let mut dl = lon.to_radians() - zone.central_meridian();
+    let mut dl = (lon - g.lon0).to_radians();
     dl = (dl + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
     let a = c * dl;
-    let m = meridian_arc(e, phi);
-    let x = K0 * n * (a + (1.0 - t + cc) * a.powi(3) / 6.0 + (5.0 - 18.0 * t + t * t + 72.0 * cc - 58.0 * ep2) * a.powi(5) / 120.0);
-    let y = K0
+    let m = meridian_arc(e, phi) - meridian_arc(e, g.lat0.to_radians());
+    let x = g.k0 * n * (a + (1.0 - t + cc) * a.powi(3) / 6.0 + (5.0 - 18.0 * t + t * t + 72.0 * cc - 58.0 * ep2) * a.powi(5) / 120.0);
+    let y = g.k0
         * (m + n
             * (s / c)
             * (a * a / 2.0
                 + (5.0 - t + 9.0 * cc + 4.0 * cc * cc) * a.powi(4) / 24.0
                 + (61.0 - 58.0 * t + t * t + 600.0 * cc - 330.0 * ep2) * a.powi(6) / 720.0));
-    Vec2::new(x + FALSE_EASTING, y + zone.false_northing())
+    Vec2::new(x + g.fe, y + g.fn_)
 }
 
-/// UTM easting and northing (metres) in `zone` → latitude/longitude (degrees).
-pub fn from_utm(e: Ellipsoid, zone: Zone, p: Vec2) -> (f64, f64) {
+/// Easting and northing (metres) on a UTM zone or other grid → latitude/longitude (degrees).
+pub fn from_utm(e: Ellipsoid, grid: impl Into<Grid>, p: Vec2) -> (f64, f64) {
+    let g: Grid = grid.into();
     let e2 = e.e2();
     let ep2 = e2 / (1.0 - e2);
-    let x = p.x - FALSE_EASTING;
-    let m = (p.y - zone.false_northing()) / K0;
+    let x = p.x - g.fe;
+    let m = (p.y - g.fn_) / g.k0 + meridian_arc(e, g.lat0.to_radians());
     let mu = m / (e.a * (1.0 - e2 / 4.0 - 3.0 * e2 * e2 / 64.0 - 5.0 * e2.powi(3) / 256.0));
     let r = (1.0 - e2).sqrt();
     let e1 = (1.0 - r) / (1.0 + r);
@@ -157,12 +171,12 @@ pub fn from_utm(e: Ellipsoid, zone: Zone, p: Vec2) -> (f64, f64) {
     let w = 1.0 - e2 * s * s;
     let n1 = e.a / w.sqrt();
     let r1 = e.a * (1.0 - e2) / w.powf(1.5);
-    let d = x / (n1 * K0);
+    let d = x / (n1 * g.k0);
     let lat = phi1
         - (n1 * s / c / r1)
             * (d * d / 2.0 - (5.0 + 3.0 * t1 + 10.0 * c1 - 4.0 * c1 * c1 - 9.0 * ep2) * d.powi(4) / 24.0
                 + (61.0 + 90.0 * t1 + 298.0 * c1 + 45.0 * t1 * t1 - 252.0 * ep2 - 3.0 * c1 * c1) * d.powi(6) / 720.0);
-    let lon = zone.central_meridian()
+    let lon = g.lon0.to_radians()
         + (d - (1.0 + 2.0 * t1 + c1) * d.powi(3) / 6.0
             + (5.0 - 2.0 * c1 + 28.0 * t1 - 3.0 * c1 * c1 + 8.0 * ep2 + 24.0 * t1 * t1) * d.powi(5) / 120.0)
             / c;

@@ -15,6 +15,8 @@ enum Mode {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DatumChoice {
+    /// The datum the drawing's coordinate system states (WGS 84 when it states none).
+    Stated,
     Wgs84,
     Indian1975,
 }
@@ -34,7 +36,7 @@ struct KmzState {
 
 impl Default for KmzState {
     fn default() -> Self {
-        KmzState { mode: Mode::Auto, zone: 47, south: false, datum: DatumChoice::Wgs84, refs: vec![[0.0; 4], [0.0; 4]], labels: true, report: None }
+        KmzState { mode: Mode::Auto, zone: 47, south: false, datum: DatumChoice::Stated, refs: vec![[0.0; 4], [0.0; 4]], labels: true, report: None }
     }
 }
 
@@ -51,11 +53,14 @@ pub fn open(app: &mut CadApp) -> Result<Value, String> {
 
 /// The placement parameters shared by EXPORTKMZ and LATLON.
 fn params(s: &KmzState) -> Value {
-    let mut p = json!({
-        "mode": match s.mode { Mode::Auto => "auto", Mode::Utm => "utm", Mode::Points => "points" },
-        "datum": match s.datum { DatumChoice::Wgs84 => "wgs84", DatumChoice::Indian1975 => "indian1975" },
-    });
-    if s.mode != Mode::Points {
+    let mut p = json!({ "mode": match s.mode { Mode::Auto => "auto", Mode::Utm => "utm", Mode::Points => "points" } });
+    match s.datum {
+        DatumChoice::Stated => {}
+        DatumChoice::Wgs84 => p["datum"] = json!("wgs84"),
+        DatumChoice::Indian1975 => p["datum"] = json!("indian1975"),
+    }
+    // Automatic placement finds the drawing's own grid; a zone sent would override it.
+    if s.mode == Mode::Utm {
         p["zone"] = json!(s.zone);
         p["south"] = json!(s.south);
     }
@@ -73,14 +78,14 @@ fn params(s: &KmzState) -> Value {
 fn describe(r: &Value) -> String {
     let lat = r["points"][0]["lat"].as_f64().or_else(|| r["center"]["lat"].as_f64()).unwrap_or(f64::NAN);
     let lon = r["points"][0]["lon"].as_f64().or_else(|| r["center"]["lon"].as_f64()).unwrap_or(f64::NAN);
-    let hemi = if r["south"].as_bool() == Some(true) { "S" } else { "N" };
-    let mut text = crate::tf!(
-        "Drawing centre: {lat}, {lon} (WGS 84) · UTM zone {zone}{hemi}",
-        lat = format!("{lat:.7}"),
-        lon = format!("{lon:.7}"),
-        zone = r["zone"],
-        hemi = hemi
-    );
+    let mut text = crate::tf!("Drawing centre: {lat}, {lon} (WGS 84)", lat = format!("{lat:.7}"), lon = format!("{lon:.7}"));
+    if let Some(grid) = r["grid"].as_str() {
+        let from = r["gridFrom"].as_str().unwrap_or_default();
+        text.push_str(&crate::tf!(" · grid {grid}, stated by {from}", grid = grid, from = from));
+    } else if let Some(zone) = r["zone"].as_u64() {
+        let hemi = if r["south"].as_bool() == Some(true) { "S" } else { "N" };
+        text.push_str(&crate::tf!(" · UTM zone {zone}{hemi}", zone = zone, hemi = hemi));
+    }
     if let Some(rms) = r["rms"].as_f64() {
         text.push_str(&crate::tf!(" · reference fit {rms} m", rms = format!("{rms:.3}")));
     }
@@ -107,10 +112,19 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             });
             ui.horizontal(|ui| {
                 ui.label(crate::tl!("Datum"));
+                ui.radio_value(&mut state.datum, DatumChoice::Stated, crate::tl!("As the drawing states"));
                 ui.radio_value(&mut state.datum, DatumChoice::Wgs84, "WGS 84");
                 ui.radio_value(&mut state.datum, DatumChoice::Indian1975, "Indian 1975");
             });
-            if state.mode != Mode::Points {
+            if state.mode == Mode::Auto {
+                ui.label(
+                    egui::RichText::new(crate::tl!(
+                        "Uses the coordinate system the drawing states (its geographic location), else one stated by another open drawing or a drawing in the same folder, else UTM; only layers that are on are exported."
+                    ))
+                    .small(),
+                );
+            }
+            if state.mode == Mode::Utm {
                 ui.horizontal(|ui| {
                     let label = ui.label(crate::tl!("UTM zone"));
                     ui.add(egui::DragValue::new(&mut state.zone).range(1..=60)).labelled_by(label.id);
@@ -221,6 +235,7 @@ mod tests {
     fn automatic_mode_sends_only_filled_reference_points() {
         let mut s = KmzState::default();
         assert!(params(&s).get("refs").is_none());
+        assert!(params(&s).get("zone").is_none() && params(&s).get("datum").is_none(), "automatic placement uses the drawing's own grid");
         s.refs[0] = [0.0, 0.0, 14.88, 102.02];
         assert!(params(&s).get("refs").is_none(), "one filled row can't place the drawing");
         s.refs[1] = [100.0, 0.0, 14.88, 102.03];
