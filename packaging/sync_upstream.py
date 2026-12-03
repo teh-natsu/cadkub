@@ -45,13 +45,13 @@ ENV_VARS = ["BUILD_DATE", "BUILD_SHA", "VERSION", "CONTROL_PORT", "DXF_OUT", "MA
             "CONFIG_DIR", "FONTALT", "FONTFALLBACK", "VSYNC", "WAYLAND", "LOCALE", "SYSTEM_CURSOR",
             "DRAFTING_SHOTS", "LISP_CORPUS", "MEASURE_SHOTS", "ALIAS_SHOTS", "HIGHLIGHT_SHOTS", "SELECTION_SHOTS",
             "CORPUS_DIR", "CORPUS_REPORT", "CORPUS_STRICT", "QUICKCALC_SHOT",
-            "OPTIONS_SHOTS", "SHXPATH", "STENCIL", "PROPERTIES_SHOTS", "CAP_HEIGHT", "DIMSTYLE_SHOTS"]
+            "OPTIONS_SHOTS", "SHXPATH", "BUILD_CHANNEL", "BUILT_VERSION", "OVERRIDE_VERSION", "TITLEBAR", "X11", "GRAPHICS_FAULT", "TEST_UNSET", "STENCIL", "PROPERTIES_SHOTS", "CAP_HEIGHT", "DIMSTYLE_SHOTS"]
 # Upper-case spellings of renamed lower-case names, such as test font files (CADCRAFT-BESIDE for
 # cadcraft-beside.shx); the LISP test built-in keeps its name.
 UPPER_DASHED = re.compile(r"\bCADCRAFT-(?!TEST-PANIC\b)(?=[A-Z])")
 UPPER_ENV = re.compile(r"\bCADCRAFT_(?=(?:" + "|".join(ENV_VARS) + r")\b)")
 DXF_KEYS = {"CADCRAFT", "CADCRAFT_", "CADCRAFT_CONSTRAINTS", "CADCRAFT_LAYERP", "CADCRAFT_LAYISO", "CADCRAFT_LAYERSTATES", "CADCRAFT_PLOTSTYLES",
-            "CADCRAFT_ANNOTATION", "CADCRAFT_HANDSEED", "CADCRAFT_MLEADERSTYLE",
+            "CADCRAFT_ANNOTATION", "CADCRAFT_HANDSEED", "CADCRAFT_MLEADERSTYLE", "CADCRAFT_DIMASO_MODE", "CADCRAFT_VPORT_CIRCLE_SIDES",
             # Header variable and xdata names (and craft-dxf's own tag-limit variable).
             "CADCRAFT_REVCLOUDMAXARCLEN", "CADCRAFT_UCSNAME", "CADCRAFT_TEST", "CADCRAFT_MAX_DXF_TAGS"}
 
@@ -72,6 +72,9 @@ PROTECTED = [
     "cadcraftPlotStyleTable",
     # The DXF tag-limit error and its CADCRAFT_MAX_DXF_TAGS variable come from craft-libs' craft-dxf.
     "CADCraft reads (set CADCRAFT_MAX_DXF_TAGS",
+    # Tests that the reserved xdata app and the DIMASO memory key match whatever the case.
+    'is_reserved_xdata_app("cadcraft")',
+    '"cadcraft_dimaso_mode"',
 ]
 REPLACEMENTS = [
     (r"ai\.storyteller\.cadcraft", r"io\.github\.teh_natsu\.cadkub"),  # in regular expressions
