@@ -16,6 +16,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CADKUB_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=CADKUB_BUILD_CHANNEL");
     println!("cargo:rerun-if-env-changed=CADKUB_VERSION");
+    println!("cargo:rerun-if-env-changed=CADKUB_BUILD_LABEL");
     println!("cargo:rustc-check-cfg=cfg(cadkub_nightly_v1)");
     let nightly = match std::env::var("CADKUB_BUILD_CHANNEL").as_deref() {
         Ok("nightly-v1") => {
@@ -30,17 +31,17 @@ fn main() {
         }
     };
     // The version the build reports: the prepared feed identity for a nightly (refused when it is
-    // missing or is not a nightly identity), the crate version otherwise.
-    let built_version = if nightly {
-        match std::env::var("CADKUB_VERSION") {
-            Ok(version) if build_channel::is_nightly_version(&version) => version,
-            _ => {
-                eprintln!("nightly-v1 requires an explicit CADKUB_VERSION feed identity");
-                std::process::exit(1);
-            }
+    // missing or is not a nightly identity), the crate version otherwise, followed by
+    // `+<label>` when a downstream build sets CADKUB_BUILD_LABEL.
+    let crate_version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let feed_identity = std::env::var("CADKUB_VERSION").ok();
+    let label = std::env::var("CADKUB_BUILD_LABEL").ok();
+    let built_version = match build_channel::built_version(nightly, &crate_version, feed_identity.as_deref(), label.as_deref()) {
+        Ok(version) => version,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(1);
         }
-    } else {
-        std::env::var("CARGO_PKG_VERSION").unwrap_or_default()
     };
     println!("cargo:rustc-env=CADKUB_BUILT_VERSION={built_version}");
 

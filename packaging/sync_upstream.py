@@ -45,7 +45,7 @@ ENV_VARS = ["BUILD_DATE", "BUILD_SHA", "VERSION", "CONTROL_PORT", "DXF_OUT", "MA
             "CONFIG_DIR", "FONTALT", "FONTFALLBACK", "VSYNC", "WAYLAND", "LOCALE", "SYSTEM_CURSOR",
             "DRAFTING_SHOTS", "LISP_CORPUS", "MEASURE_SHOTS", "ALIAS_SHOTS", "HIGHLIGHT_SHOTS", "SELECTION_SHOTS",
             "CORPUS_DIR", "CORPUS_REPORT", "CORPUS_STRICT", "QUICKCALC_SHOT",
-            "OPTIONS_SHOTS", "SHXPATH", "BUILD_CHANNEL", "BUILT_VERSION", "OVERRIDE_VERSION", "TITLEBAR", "X11", "GRAPHICS_FAULT", "TEST_UNSET", "STENCIL", "PROPERTIES_SHOTS", "CAP_HEIGHT", "DIMSTYLE_SHOTS"]
+            "OPTIONS_SHOTS", "SHXPATH", "BUILD_CHANNEL", "BUILT_VERSION", "OVERRIDE_VERSION", "TITLEBAR", "X11", "GRAPHICS_FAULT", "TEST_UNSET", "STENCIL", "PROPERTIES_SHOTS", "CAP_HEIGHT", "DIMSTYLE_SHOTS", "BUILD_LABEL"]
 # Upper-case spellings of renamed lower-case names, such as test font files (CADCRAFT-BESIDE for
 # cadcraft-beside.shx); the LISP test built-in keeps its name.
 UPPER_DASHED = re.compile(r"\bCADCRAFT-(?!TEST-PANIC\b)(?=[A-Z])")
@@ -53,7 +53,9 @@ UPPER_ENV = re.compile(r"\bCADCRAFT_(?=(?:" + "|".join(ENV_VARS) + r")\b)")
 DXF_KEYS = {"CADCRAFT", "CADCRAFT_", "CADCRAFT_CONSTRAINTS", "CADCRAFT_LAYERP", "CADCRAFT_LAYISO", "CADCRAFT_LAYERSTATES", "CADCRAFT_PLOTSTYLES",
             "CADCRAFT_ANNOTATION", "CADCRAFT_HANDSEED", "CADCRAFT_MLEADERSTYLE", "CADCRAFT_DIMASO_MODE", "CADCRAFT_VPORT_CIRCLE_SIDES",
             # Header variable and xdata names (and craft-dxf's own tag-limit variable).
-            "CADCRAFT_REVCLOUDMAXARCLEN", "CADCRAFT_UCSNAME", "CADCRAFT_TEST", "CADCRAFT_MAX_DXF_TAGS"}
+            "CADCRAFT_REVCLOUDMAXARCLEN", "CADCRAFT_UCSNAME", "CADCRAFT_TEST", "CADCRAFT_MAX_DXF_TAGS",
+            # Names a LISP test reads with getenv to see an unset variable.
+            "CADCRAFTLISPTESTVAR", "CADCRAFT_LISP_NEVER_SET_ANYWHERE"}
 
 # Credits to upstream that must keep the CADCraft name, and the cadcraft prefix shared by the
 # library crates.
@@ -75,6 +77,8 @@ PROTECTED = [
     # Tests that the reserved xdata app and the DIMASO memory key match whatever the case.
     'is_reserved_xdata_app("cadcraft")',
     '"cadcraft_dimaso_mode"',
+    # The LISP test sets this variable and reads it back as CADCRAFTLISPTESTVAR (case ignored).
+    "CadCraftLispTestVar",
 ]
 REPLACEMENTS = [
     (r"ai\.storyteller\.cadcraft", r"io\.github\.teh_natsu\.cadkub"),  # in regular expressions
@@ -86,15 +90,20 @@ REPLACEMENTS = [
 ]
 
 BRANDING = re.compile(r"discord|crafting apps by|getartcraft|artcraft[-_](mark|logo)|docs/brand|Learning Machines|storyteller\.ai|ai\.storyteller", re.I)
-# docs/roadmap.md is upstream's progress record (it mentions where feedback came from).
-BRANDING_ALLOWED_FILES = {"NOTICE", "README.md", "ROADMAP.md", "docs/roadmap.md", "LICENSE-MIT", "packaging/sync_upstream.py"}
+# docs/roadmap.md and docs/localization-parity.md are upstream's progress records (they mention
+# where feedback came from and which menu items were translated).
+BRANDING_ALLOWED_FILES = {"NOTICE", "README.md", "ROADMAP.md", "docs/roadmap.md", "docs/localization-parity.md", "LICENSE-MIT", "packaging/sync_upstream.py"}
 
 
 def rename_text(text, protect=True):
     if protect:
         # A line that names ArtCraft is a credit to upstream ("based on CADCraft by the ArtCraft
-        # team", in any language): leave it as it is.
-        return "".join(line if "ArtCraft" in line else rename_text(line, protect=None) for line in text.splitlines(keepends=True))
+        # team", in any language): leave it as it is. A mention of the ArtCraft Launcher (the agent
+        # switch) is not a credit: its line is renamed like any other.
+        return "".join(
+            line if "ArtCraft" in line.replace("ArtCraft Launcher", "") else rename_text(line, protect=None)
+            for line in text.splitlines(keepends=True)
+        )
     masks = {}
     if protect is None:
         for i, phrase in enumerate(PROTECTED):

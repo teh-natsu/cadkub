@@ -4,33 +4,67 @@ CadKub speaks the [Model Context Protocol](https://modelcontextprotocol.io) over
 
 ## Start it
 
+The ArtCraft Launcher adds CadKub to your AI apps: turn on **ArtCraft Launcher › Settings › AI
+agents**. It writes the MCP client entries itself (one `ArtCraft` entry in Claude Desktop, Claude
+Code, Cursor and LM Studio); CadKub writes no client configuration of its own.
+
 ```sh
-# Headless: an in-process drawing session, no window.
+# What the launcher's entry runs: the open CadKub window while the launcher lets agents use it,
+# otherwise a headless drawing session.
 cadkub-cli mcp
 
-# Bridged to the running app (watch the agent draw):
-cadkub --control 7979 &
-cadkub-cli mcp --connect 127.0.0.1:7979
+# Never the window: an in-process drawing session.
+cadkub-cli mcp --headless
 ```
 
-An MCP client usually starts its servers when it starts, often before the app is open. With
-`--lazy` the bridge starts anyway and reaches the app at the first tool call; until the app answers,
-each call fails with a message saying how to open it. `--launch` also opens CadKub (macOS) with
-that control port at a call that finds nothing, and waits for it:
+### Agents in the open window
 
-```json
-{ "mcpServers": { "cadkub": { "command": "cadkub-cli", "args": ["mcp", "--connect", "127.0.0.1:7979", "--launch"] } } }
-```
+While the launcher's switch names CadKub (the suite's `AI-MCP` flag is on), the open app serves its
+control channel on `127.0.0.1` for agents and publishes where in `agent-connection.json` in its
+settings folder (`CADKUB_CONFIG_DIR`, a portable copy's `CadKubData`, else `%APPDATA%\CadKub`,
+`~/Library/Application Support/CadKub` or `~/.config/cadkub`), with its token in
+`agent-control.token` beside it (owner-only). When the switch turns off the server stops and the file
+goes, without a restart.
 
-`--connect` needs the app's `HOST:PORT`. Without one (or with an unknown argument) `cadkub-cli mcp`
-exits with an error instead of falling back to a headless session, so a client meant for the app
-never edits a separate drawing by mistake. If the app can't be reached, startup fails too.
+Plain `cadkub-cli mcp` reads that file before every tool call, so the MCP client's configuration
+holds no port and no token, and CadKub may open, quit or change port while the client stays
+connected:
 
-Example client configuration (Claude Code / Claude Desktop):
+- **CadKub open:** the call goes to its window. The client signs in with a challenge handshake:
+  CadKub first proves it holds the token, and the token itself never crosses the wire, so a
+  program that took the port of a CadKub that quit gets nothing.
+- **CadKub closed, agents allowed:** Options › AI Agents › When CadKub is closed decides, or
+  `--when-closed launch|headless|error`: open CadKub and wait for it (up to 45 s), work without a
+  window, or an error saying to open it. A session that went headless stays headless, so the drawing
+  doesn't move under the agent.
+- **Agents not allowed** (switch off, or no `AI-MCP` flag): a headless session, as `mcp` always was.
 
-```json
-{ "mcpServers": { "cadkub": { "command": "cadkub-cli", "args": ["mcp"] } } }
-```
+Agent requests in the window are held to the folders of **Options › AI Agents**: files are opened
+only from the read folder (or the write folder) and saved only in the write folder, with the same
+checks as the headless roots below. An empty folder setting is the default agent folder,
+`Documents/ArtCraft/Agents/CADCraft` (made when first used). A folder that can't be used grants no
+access through it (with neither usable, every file is refused, never none); a usable write folder
+still allows reads inside it. What an agent's queued input (`ui.click`, `ui.key`, `ui.text`) or a
+LISP routine it started does in later frames is held to the same folders. A headless session made because CadKub is closed uses the
+same folders unless `--automation-read-root` / `--automation-write-root` name others. The
+`agent_folders` tool tells the agent which folders it has (`read_folder`, `write_folder`; with several roots of a kind, `read_folders` or `write_folders` lists them all) and whether
+files outside them are refused (`confined`).
+
+Only you change these settings, in the Options dialog: the `options` command has no such keys, and
+the tab refuses changes while an agent's request or input is being handled, so an agent can't widen
+its own folders. The tab also shows whether agents can connect and on which port. With several CadKub windows on
+the same settings folder, the first one takes the agents; another takes over when it closes.
+`cadkub --control PORT` keeps its own server for the whole run; the tab then says the launch
+options manage the connection. A Nightly build takes no agents this way.
+
+### `--connect` (deprecated)
+
+`cadkub-cli mcp --connect HOST:PORT` still bridges to an app started with `--control PORT` for
+one more release, and prints a deprecation line on stderr; plain `mcp` replaces it. `--lazy` reaches
+the app at the first tool call instead of at startup, and `--launch` also opens CadKub (macOS)
+with that control port at a call that finds nothing. Without an address `cadkub-cli mcp --connect`
+exits with an error instead of falling back to a headless session. The `--control` server is held
+to no folders (#1585).
 
 ## Confining file access
 
@@ -38,15 +72,15 @@ Example client configuration (Claude Code / Claude Desktop):
 cadkub-cli mcp --automation-read-root /work/project --automation-write-root /work/project/out
 ```
 
-The two flags (PhotoCraft, VectorCraft and the other Craft apps take the same ones, so one client
+The two flags, each of which may be repeated to give more folders (PhotoCraft, VectorCraft and the other Craft apps take the same ones, so one client
 configuration works across the suite) keep the agent to the folders you give it:
 
-- Every file a command **reads** must lie inside the **read root or the write root**: `open`,
+- Every file a command **reads** must lie inside **a read root or a write root**: `open`,
   `recover`, `compare`, `script`, `import`, `insert`, `xattach` and every xref it loads, `new`
   templates, `appload` and LISP `load`/`open`, support files (`linetype`, `hatch.patterns`,
   `aliasedit`, `reinit`), data links, plot style and plotter configuration files named by a path,
   and the shared plotter settings folder.
-- Every file a command **writes** must lie inside the **write root**: `save`/`qsave`/`saveas`
+- Every file a command **writes** must lie inside **a write root**: `save`/`qsave`/`saveas`
   (including the temporary file and `.bak` written beside the destination), `export`, `plot`, `publish`,
   `pdfbook`, `wblock`, data extraction, table export, plot style and plotter saves, the shared
   plotter settings folder, and `render {path}`. The write root itself is refused: a save's
@@ -92,12 +126,13 @@ configuration works across the suite) keep the agent to the folders you give it:
 - The server itself still reads the system's fonts, from the system font folders and
   `CADKUB_SHXPATH`. Their paths come from the server's setup, never from the agent, but a font file
   named by a drawing can decide which of them is read.
-- The roots must be existing folders; a missing one stops the server with an error. Each flag is
-  given once (`--flag <dir>` or `--flag=<dir>`).
+- The roots must be existing folders; a missing one stops the server with an error. Each flag
+  takes one folder (`--flag <dir>` or `--flag=<dir>`) and may be given again for another.
 
 The flags confine the headless server. `--connect` with them is an error, since the server would
-otherwise talk to an app that isn't confined; the app's control channel does not take them yet
-(#1585). Without `--connect` the server writes the files itself, so every check happens here.
+otherwise talk to an app that isn't confined; the app's `--control` channel does not take them yet
+(#1585). The open window holds agents to its own folders instead (Options › AI Agents, above).
+Headless, the server writes the files itself, so every check happens here.
 
 A path is checked, then opened: another program on the computer that swaps in a link between the two
 can still win that race, and a hard link can't be told from a file. Use the operating system's
@@ -121,6 +156,7 @@ sandbox as well if other programs can change these folders.
 | `render {width?, height?, fit?, window?, background?, plot_style?}` | A PNG image of the drawing, or of just the area `window` `[[x0,y0],[x1,y1]]` (one sheet or room of a large drawing; 1600 px wide with the window's shape unless sized). `background`: `"dark"` (the canvas; the default without a plot style), `"white"` (the default with one, as a plot prints on paper), `"paper"` or `"#rrggbb"`; colour 7 is drawn white on a dark background and black on a light one, as on a plot. `plot_style`: a plot style table, e.g. `monochrome.ctb` (every colour black) or `grayscale.ctb`; `"none"` (or `""`) draws every object with its own properties, also in a layout that shows its own plot styles (without `plot_style` such a layout draws with its table, as on screen). An unknown value is refused. The result is an image content block (`content[0].type` is `"image"`), not text. |
 | `find_text {contains?, query?, layer?, window?, limit?, offset?}` | The readable texts — TEXT, MTEXT without formatting codes, block attributes, multileaders — with text, insertion point, height, rotation, style, layer and handle; filtered by content (`contains`, or `query` as an alias; any case), layer and a window around the insertion points. Read-only (the `texts` command). |
 | `new_drawing {metric?}`, `open {path}`, `save {path?}`, `cancel` | Files and Escape. `save` to a `.svg`, `.png` or `.pdf` path exports: the drawing keeps its name and unsaved changes. |
+| `agent_folders` | The folders this session may open from (`read_folder`) and save to (`write_folder`), and whether files outside them are refused (`confined`). A headless session given several roots of a kind names the first there and lists them all in `read_folders` or `write_folders`. |
 | `screenshot`, `ui_inspect`, `ui_click {x, y}` | Only when connected to the app. |
 
 Resources: `cadkub://drawing` (inspect JSON) and `cadkub://commands` (catalog).

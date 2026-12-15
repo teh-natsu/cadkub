@@ -81,13 +81,16 @@ fn describe(r: &Value) -> String {
     let mut text = crate::tf!("Drawing centre: {lat}, {lon} (WGS 84)", lat = format!("{lat:.7}"), lon = format!("{lon:.7}"));
     if let Some(grid) = r["grid"].as_str() {
         let from = r["gridFrom"].as_str().unwrap_or_default();
-        text.push_str(&crate::tf!(" · grid {grid}, stated by {from}", grid = grid, from = from));
+        text.push('\n');
+        text.push_str(&crate::tf!("Grid {grid}, stated by {from}", grid = grid, from = from));
     } else if let Some(zone) = r["zone"].as_u64() {
         let hemi = if r["south"].as_bool() == Some(true) { "S" } else { "N" };
-        text.push_str(&crate::tf!(" · UTM zone {zone}{hemi}", zone = zone, hemi = hemi));
+        text.push('\n');
+        text.push_str(&crate::tf!("UTM zone {zone}{hemi}", zone = zone, hemi = hemi));
     }
     if let Some(rms) = r["rms"].as_f64() {
-        text.push_str(&crate::tf!(" · reference fit {rms} m", rms = format!("{rms:.3}")));
+        text.push('\n');
+        text.push_str(&crate::tf!("Reference fit {rms} m", rms = format!("{rms:.3}")));
     }
     if let Some(w) = r["warnings"].as_array() {
         for w in w.iter().filter_map(Value::as_str) {
@@ -101,87 +104,162 @@ fn describe(r: &Value) -> String {
 pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let mut state = STATE.with(|s| std::mem::take(&mut *s.borrow_mut()));
     let (mut check, mut export, mut cancel) = (false, false, false);
-    egui::Window::new(crate::tl!("Export KMZ")).id(egui::Id::unique("cc_export_kmz")).open(open).collapsible(false).resizable(false).show(
-        ctx,
-        |ui| {
-            ui.label(crate::tl!("Where the drawing lies on the map"));
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut state.mode, Mode::Auto, crate::tl!("Automatic"));
-                ui.radio_value(&mut state.mode, Mode::Utm, crate::tl!("UTM coordinates"));
-                ui.radio_value(&mut state.mode, Mode::Points, crate::tl!("Reference points"));
-            });
-            ui.horizontal(|ui| {
-                ui.label(crate::tl!("Datum"));
-                ui.radio_value(&mut state.datum, DatumChoice::Stated, crate::tl!("As the drawing states"));
-                ui.radio_value(&mut state.datum, DatumChoice::Wgs84, "WGS 84");
-                ui.radio_value(&mut state.datum, DatumChoice::Indian1975, "Indian 1975");
-            });
-            if state.mode == Mode::Auto {
-                ui.label(
-                    egui::RichText::new(crate::tl!(
-                        "Uses the coordinate system the drawing states (its geographic location), else one stated by another open drawing or a drawing in the same folder, else UTM; only layers that are on are exported."
-                    ))
-                    .small(),
-                );
-            }
-            if state.mode == Mode::Utm {
-                ui.horizontal(|ui| {
-                    let label = ui.label(crate::tl!("UTM zone"));
-                    ui.add(egui::DragValue::new(&mut state.zone).range(1..=60)).labelled_by(label.id);
-                    ui.checkbox(&mut state.south, crate::tl!("Southern hemisphere"));
-                });
-                ui.label(egui::RichText::new(crate::tl!("Thailand: zone 47 west of 102°E, zone 48 east of it.")).small());
-            }
-            if state.mode != Mode::Utm {
-                ui.separator();
-                ui.label(crate::tl!("Reference points: a drawing point and its latitude/longitude (2 or more)"));
-                let mut remove = None;
-                egui::Grid::new("cc_kmz_refs").num_columns(5).show(ui, |ui| {
-                    ui.label(crate::tl!("Drawing X"));
-                    ui.label(crate::tl!("Drawing Y"));
-                    ui.label(crate::tl!("Latitude"));
-                    ui.label(crate::tl!("Longitude"));
+    let t = crate::theme::Tokens::get();
+    let placement = params(&state);
+    // Captions under a choice: small and dimmed, wrapped to the window's width.
+    let note = |ui: &mut egui::Ui, text: &str| {
+        ui.add(egui::Label::new(egui::RichText::new(text).small().color(t.text_dim)).wrap());
+    };
+    egui::Window::new(crate::tl!("Export KMZ"))
+        .id(egui::Id::unique("cc_export_kmz"))
+        .open(open)
+        .collapsible(false)
+        .resizable(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .min_width(500.0)
+        .show(ctx, |ui| {
+            ui.set_max_width(520.0);
+
+            // ── Where the drawing lies ──────────────────────────────────────
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.strong(crate::tl!("Where the drawing lies on the map"));
+                ui.add_space(6.0);
+                egui::Grid::new("cc_kmz_place").num_columns(2).spacing(egui::vec2(12.0, 6.0)).show(ui, |ui| {
+                    ui.label(crate::tl!("Placement"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(&mut state.mode, Mode::Auto, crate::tl!("Automatic"));
+                        ui.radio_value(&mut state.mode, Mode::Utm, crate::tl!("UTM coordinates"));
+                        ui.radio_value(&mut state.mode, Mode::Points, crate::tl!("Reference points"));
+                    });
                     ui.end_row();
-                    let n = state.refs.len();
-                    for (i, r) in state.refs.iter_mut().enumerate() {
-                        for (k, v) in r.iter_mut().enumerate() {
-                            let (speed, range, decimals) = match k {
-                                2 => (1e-5, -84.0..=84.0, 7),
-                                3 => (1e-5, -180.0..=180.0, 7),
-                                _ => (1.0, -1e12..=1e12, 4),
-                            };
-                            ui.add(egui::DragValue::new(v).speed(speed).range(range).fixed_decimals(decimals).clamp_existing_to_range(false));
-                        }
-                        if ui.add_enabled(n > 2, egui::Button::new(crate::tl!("Remove"))).clicked() {
-                            remove = Some(i);
-                        }
+                    ui.label(crate::tl!("Datum"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.radio_value(&mut state.datum, DatumChoice::Stated, crate::tl!("As the drawing states"));
+                        ui.radio_value(&mut state.datum, DatumChoice::Wgs84, "WGS 84");
+                        ui.radio_value(&mut state.datum, DatumChoice::Indian1975, "Indian 1975");
+                    });
+                    ui.end_row();
+                    if state.mode == Mode::Utm {
+                        let label = ui.label(crate::tl!("UTM zone"));
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut state.zone).range(1..=60)).labelled_by(label.id);
+                            ui.add_space(8.0);
+                            ui.checkbox(&mut state.south, crate::tl!("Southern hemisphere"));
+                        });
                         ui.end_row();
                     }
                 });
-                if let Some(i) = remove {
-                    state.refs.remove(i);
+                ui.add_space(4.0);
+                match state.mode {
+                    Mode::Auto => note(
+                        ui,
+                        crate::tl!(
+                            "Uses the coordinate system the drawing states (its geographic location), else one stated by another open drawing or a drawing in the same folder, else UTM; only layers that are on are exported."
+                        ),
+                    ),
+                    Mode::Utm => note(ui, crate::tl!("Thailand: zone 47 west of 102°E, zone 48 east of it.")),
+                    Mode::Points => {}
                 }
-                if ui.button(crate::tl!("Add Point")).clicked() {
-                    state.refs.push([0.0; 4]);
-                }
+            });
+
+            // ── Reference points ────────────────────────────────────────────
+            if state.mode != Mode::Utm {
+                ui.add_space(6.0);
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.strong(crate::tl!("Reference points"));
+                        if state.mode == Mode::Auto {
+                            ui.label(egui::RichText::new(crate::tl!("(optional)")).small().color(t.text_dim));
+                        }
+                    });
+                    note(ui, crate::tl!("A drawing point and its latitude and longitude; two or more points place the drawing."));
+                    ui.add_space(4.0);
+                    let mut remove = None;
+                    let n = state.refs.len();
+                    egui::Grid::new("cc_kmz_refs").num_columns(6).striped(true).spacing(egui::vec2(6.0, 4.0)).show(ui, |ui| {
+                        let heads = ["", crate::tl!("Drawing X"), crate::tl!("Drawing Y"), crate::tl!("Latitude"), crate::tl!("Longitude"), ""];
+                        for head in heads {
+                            ui.label(egui::RichText::new(head).small().color(t.text_dim));
+                        }
+                        ui.end_row();
+                        for (i, r) in state.refs.iter_mut().enumerate() {
+                            ui.label(egui::RichText::new(format!("{}", i + 1)).color(t.text_dim));
+                            for (k, v) in r.iter_mut().enumerate() {
+                                let (speed, range, decimals) = match k {
+                                    2 => (1e-5, -84.0..=84.0, 7),
+                                    3 => (1e-5, -180.0..=180.0, 7),
+                                    _ => (1.0, -1e12..=1e12, 4),
+                                };
+                                ui.add_sized(
+                                    [96.0, ui.spacing().interact_size.y],
+                                    egui::DragValue::new(v).speed(speed).range(range).fixed_decimals(decimals).clamp_existing_to_range(false),
+                                );
+                            }
+                            if ui.add_enabled(n > 2, egui::Button::new(crate::tl!("Remove")).small()).clicked() {
+                                remove = Some(i);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                    if let Some(i) = remove {
+                        state.refs.remove(i);
+                    }
+                    ui.add_space(2.0);
+                    if ui.small_button(crate::tl!("Add Point")).clicked() {
+                        state.refs.push([0.0; 4]);
+                    }
+                });
             }
-            ui.separator();
-            ui.checkbox(&mut state.labels, crate::tl!("Show text as map labels"));
+
+            // ── Options ─────────────────────────────────────────────────────
+            ui.add_space(6.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.checkbox(&mut state.labels, crate::tl!("Show text as map labels"));
+            });
+
+            // ── Result of the last check ────────────────────────────────────
             if let Some(report) = &state.report {
-                let t = crate::theme::Tokens::get();
-                let shown = match report {
-                    Ok(text) => ui.label(text),
-                    Err(e) => ui.label(egui::RichText::new(e).color(t.warn)),
+                ui.add_space(6.0);
+                let (text, colour) = match report {
+                    Ok(text) => (text.as_str(), t.text),
+                    Err(e) => (e.as_str(), t.warn),
                 };
-                ui.ctx().accesskit_node_builder(shown.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                egui::Frame::new()
+                    .fill(t.field)
+                    .stroke(egui::Stroke::new(1.0, if report.is_ok() { t.border } else { t.warn }))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let shown = ui
+                            .vertical(|ui| {
+                                for line in text.lines() {
+                                    ui.add(egui::Label::new(egui::RichText::new(line).color(colour)).wrap());
+                                }
+                            })
+                            .response;
+                        ui.ctx().accesskit_node_builder(shown.id, |node| node.set_live(egui::accesskit::Live::Polite));
+                    });
             }
+
+            ui.add_space(6.0);
+            ui.separator();
             ui.horizontal(|ui| {
                 check = ui.button(crate::tl!("Check Location")).clicked();
-                export = ui.button(crate::tl!("Export...")).clicked();
-                cancel = ui.button(crate::tl!("Cancel")).clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    cancel = ui.button(crate::tl!("Cancel")).clicked();
+                    export = ui.button(crate::tl!("Export...")).clicked();
+                });
             });
-        },
-    );
+        });
+    // A check shown for other choices would read as this placement's.
+    if params(&state) != placement {
+        state.report = None;
+    }
     if crate::framework::escape_pressed(ctx) {
         cancel = true;
     }
